@@ -65,8 +65,7 @@ def generate_activation_xml(config: dict) -> str:
     api_token = generate_api_token()
     first_activated = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
-    xml = f'''<?xml version="1.0" encoding="utf-8"?>
-<ActivationData xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://types.3cx.com/key/2012/01/10">
+    xml = f'''<ActivationData xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://types.3cx.com/key/2012/01/10">
   <AdminEmail>{config["admin_email"]}</AdminEmail>
   <AlreadyActivated>true</AlreadyActivated>
   <ApiToken>{api_token}</ApiToken>
