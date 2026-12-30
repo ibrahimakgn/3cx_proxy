@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  3cx-proxy:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - LICENSE_ADMIN_EMAIL=admin@company.com
+      - LICENSE_COMPANY_NAME=Licensed Company
+      - LICENSE_MAIN_COUNT=256
+      - LICENSE_EXPIRY_DATE=2035-01-01T00:00:00
+    restart: unless-stopped
