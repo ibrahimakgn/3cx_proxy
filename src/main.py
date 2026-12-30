@@ -297,15 +297,21 @@ async def catch_all_key_api(request: Request, path: str):
     )
 
 
+_FQDN_REQUESTS = {}  # Store RequestId -> request data for status poll
+
+
 @app.post("/apiv2/FQDN")
 async def apiv2_fqdn(request: Request):
-    """3CX FQDN kayıt/sorgulama endpoint'i - FqdnCreationRequest"""
+    """3CX FQDN olusturma - PostCreateFqdnResponse
+
+    Workflow: POST /apiv2/FQDN -> {RequestId, RequestKey, ...} -> 3CX polls status.
+    """
     import json as _json
 
     body_data = {}
     try:
         body = await request.body()
-        print(f"[FQDN] Received request: {len(body)} bytes")
+        print(f"[FQDN] POST request: {len(body)} bytes")
         if body:
             raw = body.decode('utf-8', errors='ignore')
             print(f"[FQDN] Body: {raw[:800]}")
@@ -316,33 +322,61 @@ async def apiv2_fqdn(request: Request):
     except Exception as e:
         print(f"[FQDN] Error reading body: {e}")
 
-    custom_fqdn = body_data.get("custom_fqdn") or body_data.get("name", "") + ".3cx.com.tr"
-    ext_ipv4 = body_data.get("ext_ipv4", "")
-    license_key = body_data.get("licensekey", "")
+    request_id = uuid.uuid4().hex
+    request_key = uuid.uuid4().hex
+    _FQDN_REQUESTS[request_id] = body_data
 
     resp = {
-        "Fqdn": custom_fqdn,
-        "fqdn": custom_fqdn,
-        "FqdnDomainCode": body_data.get("domaincode", "tr"),
-        "Success": True,
-        "success": True,
-        "Status": 0,
-        "status": 0,
-        "Result": "OK",
-        "result": "OK",
-        "ErrorCode": 0,
-        "Error": None,
-        "Message": "FQDN created successfully",
-        "ExternalIpV4": ext_ipv4,
-        "LicenseKey": license_key,
-        "Expiry": "2036-01-01T00:00:00Z",
-        "ExpiryDate": "2036-01-01T00:00:00Z",
-        "Certificate": "",
-        "CertificateSigned": "",
-        "PrivateKey": "",
+        "RequestId": request_id,
+        "RequestKey": request_key,
+        "TotalTimeFQDN": 5,
+        "ExpectingTimeFQDN": 2,
+        "ClientCheckStatusIntervalInSeconds": 1,
     }
-    print(f"[FQDN] Responding: {resp}")
+    print(f"[FQDN] POST response: {resp}")
     return JSONResponse(content=resp)
+
+
+def _build_fqdn_result(body_data: dict) -> dict:
+    """FqdnCreationResult - returned by status poll endpoint."""
+    custom_fqdn = body_data.get("custom_fqdn", "")
+    cert_pem = ""
+    cert_der_b64 = ""
+    try:
+        with open("/certs/activate.3cx.com.crt", "r") as f:
+            cert_pem = f.read()
+    except Exception:
+        pass
+
+    return {
+        "ErrorMessage": None,
+        "ErrorMessageCode": 0,
+        "WebmeetingFqdn": custom_fqdn,
+        "CertificateInPemFormat": cert_pem,
+        "CertificateInDerFormat": cert_der_b64,
+        "RegenerateCertificateExpiredInDays": 30,
+        "FqdnCreationResultType": 0,  # 0 = Successful
+    }
+
+
+@app.get("/apiv2/FQDN/{request_id}")
+async def apiv2_fqdn_status(request_id: str):
+    """3CX WaitForFqdnCreation status poll endpoint"""
+    print(f"[FQDN-STATUS] GET /apiv2/FQDN/{request_id}")
+    body_data = _FQDN_REQUESTS.get(request_id, {})
+    result = _build_fqdn_result(body_data)
+    print(f"[FQDN-STATUS] Response: {result}")
+    return JSONResponse(content=result)
+
+
+@app.post("/apiv2/FQDN/{request_id}")
+async def apiv2_fqdn_status_post(request_id: str):
+    """3CX WaitForFqdnCreation status poll endpoint (POST variant)"""
+    print(f"[FQDN-STATUS-POST] POST /apiv2/FQDN/{request_id}")
+    body_data = _FQDN_REQUESTS.get(request_id, {})
+    result = _build_fqdn_result(body_data)
+    print(f"[FQDN-STATUS-POST] Response: {result}")
+    return JSONResponse(content=result)
 
 
 @app.api_route("/apiv2/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
