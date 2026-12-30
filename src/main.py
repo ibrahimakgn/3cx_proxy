@@ -300,21 +300,82 @@ async def catch_all_key_api(request: Request, path: str):
 _FQDN_REQUESTS = {}  # Store RequestId -> request data for status poll
 
 
-@app.post("/apiv2/FQDN")
-async def apiv2_fqdn(request: Request):
-    """3CX FQDN olusturma - PostCreateFqdnResponse
+def _load_cert_pem() -> str:
+    """Try multiple paths for TLS cert PEM (used in FqdnCreationResult)."""
+    for p in (
+        "/certs/activate.3cx.com.crt",
+        "/app/certs/activate.3cx.com.crt",
+        os.getenv("CERT_PEM_PATH", ""),
+    ):
+        if not p:
+            continue
+        try:
+            with open(p, "r") as f:
+                return f.read()
+        except Exception:
+            continue
+    # fallback: embedded cert via env var
+    return os.getenv("CERT_PEM", "")
 
-    Workflow: POST /apiv2/FQDN -> {RequestId, RequestKey, ...} -> 3CX polls status.
+
+def _build_fqdn_result(body_data: dict) -> dict:
+    """FqdnCreationResult - returned by status poll endpoint.
+
+    Schema from 3CX.IpUpdater.dll:
+      ErrorMessage, ErrorMessageCode, WebmeetingFqdn, CertificateInPemFormat,
+      CertificateInDerFormat, RegenerateCertificateExpiredInDays, FqdnCreationResultType
+    """
+    external_fqdn = body_data.get("ExternalFqdn") or body_data.get("externalFqdn") or ""
+    custom_fqdn = body_data.get("CustomFqdn") or body_data.get("customFqdn") or ""
+    webmeeting_fqdn = external_fqdn or custom_fqdn or "k2m.3cx.com.tr"
+    cert_pem = _load_cert_pem()
+
+    return {
+        "ErrorMessage": None,
+        "ErrorMessageCode": 0,
+        "WebmeetingFqdn": webmeeting_fqdn,
+        "CertificateInPemFormat": cert_pem,
+        "CertificateInDerFormat": "",
+        "RegenerateCertificateExpiredInDays": 365,
+        "FqdnCreationResultType": 0,  # 0 = Successful
+    }
+
+
+@app.api_route("/apiv2/FQDN", methods=["GET", "POST"])
+async def apiv2_fqdn(
+    request: Request,
+    requestId: Optional[str] = Query(None),
+    requestKey: Optional[str] = Query(None),
+):
+    """3CX FQDN endpoint.
+
+    Behavior (from DLL analysis of 3CX.IpUpdater.dll ErpService):
+      POST /apiv2/FQDN                                  -> PostCreateFqdnResponse
+          { RequestId, RequestKey, TotalTimeFQDN,
+            ExpectingTimeFQDN, ClientCheckStatusIntervalInSeconds }
+      GET  /apiv2/FQDN?requestId=X&requestKey=Y         -> FqdnCreationResult
+          { ErrorMessage, ErrorMessageCode, WebmeetingFqdn,
+            CertificateInPemFormat, CertificateInDerFormat,
+            RegenerateCertificateExpiredInDays, FqdnCreationResultType }
     """
     import json as _json
 
+    # STATUS POLL: GET with requestId => return FqdnCreationResult
+    if request.method == "GET" and requestId:
+        print(f"[FQDN-STATUS] GET requestId={requestId} requestKey={requestKey}")
+        body_data = _FQDN_REQUESTS.get(requestId, {})
+        result = _build_fqdn_result(body_data)
+        print(f"[FQDN-STATUS] Response: {result}")
+        return JSONResponse(content=result)
+
+    # CREATE: POST (or POST-with-querystring) => return PostCreateFqdnResponse
     body_data = {}
     try:
         body = await request.body()
-        print(f"[FQDN] POST request: {len(body)} bytes")
+        print(f"[FQDN] {request.method} request: {len(body)} bytes qs={dict(request.query_params)}")
         if body:
             raw = body.decode('utf-8', errors='ignore')
-            print(f"[FQDN] Body: {raw[:800]}")
+            print(f"[FQDN] Body: {raw[:1500]}")
             try:
                 body_data = _json.loads(raw)
             except Exception:
@@ -329,54 +390,31 @@ async def apiv2_fqdn(request: Request):
     resp = {
         "RequestId": request_id,
         "RequestKey": request_key,
-        "TotalTimeFQDN": 5,
-        "ExpectingTimeFQDN": 2,
+        "TotalTimeFQDN": 3,
+        "ExpectingTimeFQDN": 1,
         "ClientCheckStatusIntervalInSeconds": 1,
     }
     print(f"[FQDN] POST response: {resp}")
     return JSONResponse(content=resp)
 
 
-def _build_fqdn_result(body_data: dict) -> dict:
-    """FqdnCreationResult - returned by status poll endpoint."""
-    custom_fqdn = body_data.get("custom_fqdn", "")
-    cert_pem = ""
-    cert_der_b64 = ""
+@app.post("/apiv2/FQDN/Failover")
+async def apiv2_fqdn_failover(request: Request):
+    """3CX FQDN failover endpoint (passiveFailoverMode)."""
     try:
-        with open("/certs/activate.3cx.com.crt", "r") as f:
-            cert_pem = f.read()
+        body = await request.body()
+        print(f"[FQDN-FAILOVER] POST: {body[:500].decode('utf-8', errors='ignore')}")
     except Exception:
         pass
-
-    return {
-        "ErrorMessage": None,
-        "ErrorMessageCode": 0,
-        "WebmeetingFqdn": custom_fqdn,
-        "CertificateInPemFormat": cert_pem,
-        "CertificateInDerFormat": cert_der_b64,
-        "RegenerateCertificateExpiredInDays": 30,
-        "FqdnCreationResultType": 0,  # 0 = Successful
-    }
-
-
-@app.get("/apiv2/FQDN/{request_id}")
-async def apiv2_fqdn_status(request_id: str):
-    """3CX WaitForFqdnCreation status poll endpoint"""
-    print(f"[FQDN-STATUS] GET /apiv2/FQDN/{request_id}")
-    body_data = _FQDN_REQUESTS.get(request_id, {})
-    result = _build_fqdn_result(body_data)
-    print(f"[FQDN-STATUS] Response: {result}")
-    return JSONResponse(content=result)
-
-
-@app.post("/apiv2/FQDN/{request_id}")
-async def apiv2_fqdn_status_post(request_id: str):
-    """3CX WaitForFqdnCreation status poll endpoint (POST variant)"""
-    print(f"[FQDN-STATUS-POST] POST /apiv2/FQDN/{request_id}")
-    body_data = _FQDN_REQUESTS.get(request_id, {})
-    result = _build_fqdn_result(body_data)
-    print(f"[FQDN-STATUS-POST] Response: {result}")
-    return JSONResponse(content=result)
+    request_id = uuid.uuid4().hex
+    request_key = uuid.uuid4().hex
+    return JSONResponse(content={
+        "RequestId": request_id,
+        "RequestKey": request_key,
+        "TotalTimeFQDN": 3,
+        "ExpectingTimeFQDN": 1,
+        "ClientCheckStatusIntervalInSeconds": 1,
+    })
 
 
 @app.api_route("/apiv2/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
