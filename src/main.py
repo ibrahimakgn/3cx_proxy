@@ -341,38 +341,44 @@ def _build_fqdn_result(body_data: dict) -> dict:
     }
 
 
-@app.api_route("/apiv2/FQDN", methods=["GET", "POST"])
-async def apiv2_fqdn(
+@app.get("/apiv2/FQDN")
+async def apiv2_fqdn_get(
     request: Request,
     requestId: Optional[str] = Query(None),
     requestKey: Optional[str] = Query(None),
 ):
-    """3CX FQDN endpoint.
+    """3CX WaitForFqdnCreation poll endpoint: returns FqdnCreationResult."""
+    import traceback as _tb
+    print(f"[FQDN-STATUS] GET qs={dict(request.query_params)} requestId={requestId}")
+    try:
+        body_data = _FQDN_REQUESTS.get(requestId or "", {})
+        result = _build_fqdn_result(body_data)
+        print(f"[FQDN-STATUS] Response keys: {list(result.keys())}")
+        return JSONResponse(content=result)
+    except Exception as e:
+        print(f"[FQDN-STATUS] EXCEPTION: {e!r}")
+        print(_tb.format_exc())
+        # Degraded fallback so the connection does not get RST
+        return JSONResponse(content={
+            "ErrorMessage": None,
+            "ErrorMessageCode": 0,
+            "WebmeetingFqdn": "k2m.3cx.com.tr",
+            "CertificateInPemFormat": "",
+            "CertificateInDerFormat": "",
+            "RegenerateCertificateExpiredInDays": 365,
+            "FqdnCreationResultType": 0,
+        })
 
-    Behavior (from DLL analysis of 3CX.IpUpdater.dll ErpService):
-      POST /apiv2/FQDN                                  -> PostCreateFqdnResponse
-          { RequestId, RequestKey, TotalTimeFQDN,
-            ExpectingTimeFQDN, ClientCheckStatusIntervalInSeconds }
-      GET  /apiv2/FQDN?requestId=X&requestKey=Y         -> FqdnCreationResult
-          { ErrorMessage, ErrorMessageCode, WebmeetingFqdn,
-            CertificateInPemFormat, CertificateInDerFormat,
-            RegenerateCertificateExpiredInDays, FqdnCreationResultType }
-    """
+
+@app.post("/apiv2/FQDN")
+async def apiv2_fqdn_post(request: Request):
+    """3CX PostCreateFqdnRequest endpoint: returns PostCreateFqdnResponse."""
     import json as _json
 
-    # STATUS POLL: GET with requestId => return FqdnCreationResult
-    if request.method == "GET" and requestId:
-        print(f"[FQDN-STATUS] GET requestId={requestId} requestKey={requestKey}")
-        body_data = _FQDN_REQUESTS.get(requestId, {})
-        result = _build_fqdn_result(body_data)
-        print(f"[FQDN-STATUS] Response: {result}")
-        return JSONResponse(content=result)
-
-    # CREATE: POST (or POST-with-querystring) => return PostCreateFqdnResponse
     body_data = {}
     try:
         body = await request.body()
-        print(f"[FQDN] {request.method} request: {len(body)} bytes qs={dict(request.query_params)}")
+        print(f"[FQDN] POST request: {len(body)} bytes qs={dict(request.query_params)}")
         if body:
             raw = body.decode('utf-8', errors='ignore')
             print(f"[FQDN] Body: {raw[:1500]}")
