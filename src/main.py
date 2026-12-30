@@ -299,16 +299,50 @@ async def catch_all_key_api(request: Request, path: str):
 
 @app.post("/apiv2/FQDN")
 async def apiv2_fqdn(request: Request):
-    """3CX FQDN kayıt/sorgulama endpoint'i"""
+    """3CX FQDN kayıt/sorgulama endpoint'i - FqdnCreationRequest"""
+    import json as _json
+
+    body_data = {}
     try:
         body = await request.body()
         print(f"[FQDN] Received request: {len(body)} bytes")
         if body:
-            print(f"[FQDN] Body: {body[:500].decode('utf-8', errors='ignore')}")
+            raw = body.decode('utf-8', errors='ignore')
+            print(f"[FQDN] Body: {raw[:800]}")
+            try:
+                body_data = _json.loads(raw)
+            except Exception:
+                pass
     except Exception as e:
         print(f"[FQDN] Error reading body: {e}")
 
-    return JSONResponse(content={"Result": "OK", "Status": 0})
+    custom_fqdn = body_data.get("custom_fqdn") or body_data.get("name", "") + ".3cx.com.tr"
+    ext_ipv4 = body_data.get("ext_ipv4", "")
+    license_key = body_data.get("licensekey", "")
+
+    resp = {
+        "Fqdn": custom_fqdn,
+        "fqdn": custom_fqdn,
+        "FqdnDomainCode": body_data.get("domaincode", "tr"),
+        "Success": True,
+        "success": True,
+        "Status": 0,
+        "status": 0,
+        "Result": "OK",
+        "result": "OK",
+        "ErrorCode": 0,
+        "Error": None,
+        "Message": "FQDN created successfully",
+        "ExternalIpV4": ext_ipv4,
+        "LicenseKey": license_key,
+        "Expiry": "2036-01-01T00:00:00Z",
+        "ExpiryDate": "2036-01-01T00:00:00Z",
+        "Certificate": "",
+        "CertificateSigned": "",
+        "PrivateKey": "",
+    }
+    print(f"[FQDN] Responding: {resp}")
+    return JSONResponse(content=resp)
 
 
 @app.api_route("/apiv2/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
