@@ -297,6 +297,49 @@ async def catch_all_key_api(request: Request, path: str):
     )
 
 
+@app.post("/apiv2/FQDN")
+async def apiv2_fqdn(request: Request):
+    """3CX FQDN kayıt/sorgulama endpoint'i"""
+    try:
+        body = await request.body()
+        print(f"[FQDN] Received request: {len(body)} bytes")
+        if body:
+            print(f"[FQDN] Body: {body[:500].decode('utf-8', errors='ignore')}")
+    except Exception as e:
+        print(f"[FQDN] Error reading body: {e}")
+
+    return JSONResponse(content={"Result": "OK", "Status": 0})
+
+
+@app.api_route("/apiv2/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
+async def apiv2_catchall(request: Request, path: str):
+    """Tum /apiv2/* isteklerini yakala - 3CX'in cesitli endpoint'leri"""
+    try:
+        body = await request.body()
+        print(f"[APIV2] {request.method} /apiv2/{path} - {len(body)} bytes")
+        if body:
+            print(f"[APIV2] Body: {body[:500].decode('utf-8', errors='ignore')}")
+    except Exception as e:
+        print(f"[APIV2] Error: {e}")
+
+    return JSONResponse(content={"Result": "OK", "Status": 0})
+
+
+@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
+async def global_catchall(request: Request, path: str):
+    """Tum diger istekleri yakala ve logla"""
+    try:
+        body = await request.body()
+        body_preview = body[:200].decode('utf-8', errors='ignore') if body else ""
+        print(f"[404-LOG] {request.method} /{path} - headers: {dict(request.headers)}")
+        if body:
+            print(f"[404-LOG] Body: {body_preview}")
+    except Exception as e:
+        print(f"[404-LOG] Error: {e}")
+
+    return JSONResponse(content={"status": "ok"}, status_code=200)
+
+
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8080"))
     host = os.getenv("HOST", "0.0.0.0")
